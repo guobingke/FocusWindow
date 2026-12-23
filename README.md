@@ -4,22 +4,24 @@
 
 # Focus Window
 
+由 [guobingke](https://github.com/guobingke/FocusWindow) 独立维护的 Windows 分支，基于 [Oct1AtJoe/FocusWindow](https://github.com/Oct1AtJoe/FocusWindow)。应用内更新仅使用本仓库的正式版。
+
 Windows 11 x64 原生微信 & QQ 多账号窗口管理器 · Orbit 灵动悬浮布局 · Rust / Win32 / Direct2D 单 EXE 零依赖
 
 <p>
-  <a href="https://github.com/Oct1AtJoe/FocusWindow/releases/latest"><img src="https://img.shields.io/github/v/release/Oct1AtJoe/FocusWindow?style=flat-square&label=Release&color=2563eb" alt="Latest Release" /></a>
-  <a href="https://github.com/Oct1AtJoe/FocusWindow/releases"><img src="https://img.shields.io/github/downloads/Oct1AtJoe/FocusWindow/total?style=flat-square&label=Downloads&color=059669" alt="Total Downloads" /></a>
+  <a href="https://github.com/guobingke/FocusWindow/releases/latest"><img src="https://img.shields.io/github/v/release/guobingke/FocusWindow?style=flat-square&label=Release&color=2563eb" alt="Latest Release" /></a>
+  <a href="https://github.com/guobingke/FocusWindow/releases"><img src="https://img.shields.io/github/downloads/guobingke/FocusWindow/total?style=flat-square&label=Downloads&color=059669" alt="Total Downloads" /></a>
   <img src="https://img.shields.io/badge/Platform-Windows%2011%20x64-0078D4?style=flat-square" alt="Platform: Windows 11 x64" />
   <img src="https://img.shields.io/badge/Tech-Rust%20%C2%B7%20Win32%20%2F%20Direct2D-b7410e?style=flat-square&logo=rust&logoColor=white" alt="Tech: Rust · Win32 / Direct2D" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-64748b?style=flat-square" alt="License: MIT" /></a>
 </p>
 
 <p>
-  <a href="https://github.com/Oct1AtJoe/FocusWindow/releases/latest"><strong>最新正式版下载</strong></a>
+  <a href="https://github.com/guobingke/FocusWindow/releases/latest"><strong>最新正式版下载</strong></a>
   &nbsp;·&nbsp;
-  <a href="https://github.com/Oct1AtJoe/FocusWindow/releases">历史版本与更新日志</a>
+  <a href="https://github.com/guobingke/FocusWindow/releases">历史版本与更新日志</a>
   &nbsp;·&nbsp;
-  <a href="https://github.com/Oct1AtJoe/FocusWindow/issues">问题反馈与建议</a>
+  <a href="https://github.com/guobingke/FocusWindow">本分支源码</a>
 </p>
 
 </div>
@@ -49,7 +51,8 @@ Windows 11 x64 原生微信 & QQ 多账号窗口管理器 · Orbit 灵动悬浮�
 ## 快速上手
 
 1. **前置准备（单实例运行）**：先从其他窗口管理器弹出需要接入的微信或 QQ 窗口；切换 Focus Window 版本时请先从托盘或设置中退出旧版，同一时间仅运行一个实例。
-2. **下载并运行**：前往 [GitHub Releases](https://github.com/Oct1AtJoe/FocusWindow/releases/latest) 下载 `FocusWindow.exe`，放入任意可写目录直接启动，并登录你的微信或 QQ 账号。
+2. **下载并运行**：前往 [GitHub Releases](https://github.com/guobingke/FocusWindow/releases/latest) 下载 `FocusWindow.exe`，放入任意可写目录直接启动，并登录你的微信或 QQ 账号。
+   从原版切换时，请先在托盘菜单选择「退出」，不要只点 ×。两个版本共用单实例检测，原版仍在后台时会唤起原版。启动后可在设置中核对更新来源为 `guobingke/FocusWindow`。
 3. **自动接入与「添加账号」**：程序默认开启「启动时自动接入候选窗口」，启动时会自动收纳当前已打开的微信和 QQ 主窗口；运行中新开或弹出的窗口仅列出并保持独立，可双击接入、在右侧操作「接入窗口 / 重新接入」「全部接入 (N)」「定位独立窗口」，或通过侧栏 **「添加账号」** 勾选接入 / 直接启动客户端（未检测到安装路径时可手动指定主程序；能否多开由客户端自身决定）。
 4. **收起至托盘与精准恢复**：点击右上角关闭按钮可将管理器收至系统托盘。托盘右键清晰区分 **「恢复窗口」**（保留当前账号与会话）与 **「查看未读 (N)」**（按有效未读数降序直达未读账号与会话），也可切换主题或 **「退出并恢复所有窗口」**。
 5. **自定义备注与侧栏标识**：已接入账号支持拖拽排序与右键菜单（切换、修改备注与标识、移到首位、弹出窗口）。按 <kbd>F2</kbd> 或右键打开 **「修改备注与标识」**，可在 **使用头像 / 备注首字（6 色色盘）/ 本地头像** 间三选一，并可随时恢复默认编号。
@@ -97,6 +100,7 @@ Windows 11 x64 原生微信 & QQ 多账号窗口管理器 · Orbit 灵动悬浮�
 <details>
 <summary><strong>版本检查与原地自更新机制</strong></summary>
 
+- **发布渠道**：检查 [guobingke/FocusWindow Releases](https://github.com/guobingke/FocusWindow/releases)，不回退到上游。推送代码不会触发更新。发布时使用高于当前版本的稳定标签（例如 `v1.2.5`），同步更新 Cargo 和 Windows 版本资源，并附上名为 `FocusWindow.exe` 的 Windows x64 文件。首个正式版发布前，检查结果为暂无可用更新。
 - **自动检查策略（`auto_check_update`）**：默认开启（旧版配置缺省为 `true`）。启动后延迟 30 秒静默检查一次，之后每 6 小时静默检查 GitHub Releases；网络异常静默忽略，检测到正式新版本时仅在左侧悬浮栏「设置」按钮右上角显示低打扰提示点。
 - **重定向防限流与降级**：优先通过 GitHub 发布页重定向校验最新版本，规避共享出口 IP 的 GitHub API 速率限制；仅在确认有新版本时查询资产信息，并在 API 受限时自动降级。
 - **流式下载与完整性校验**：可在「设置」弹窗随时点击「检查更新」，发现新版本后可浏览器打开「发布页」或点击「立即更新」在程序内流式下载（支持中途取消）。下载完成后严格校验文件大小、SHA-256（若 Release 资产提供摘要）与 PE64（`x64`）文件头。
@@ -135,7 +139,7 @@ Copy-Item -LiteralPath target\release\FocusWindow.exe -Destination dist\FocusWin
 
 ## macOS 版本
 
-当前专注 Windows 11 版本，macOS 版本暂缓适配，敬请期待。如有 macOS 使用需求，欢迎在 [GitHub Issues](https://github.com/Oct1AtJoe/FocusWindow/issues) 中反馈。
+本分支专注 Windows 11 版本，macOS 版本暂缓适配。
 
 ## 致谢与开源协议
 

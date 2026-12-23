@@ -512,7 +512,7 @@ unsafe fn paint_settings(w: HWND, dc: HDC, st: &mut SettingsState<'_>) {
             );
             st.canvas.text("检查更新", [312.0, 416.0, 84.0, 28.0], F_SUB_C, p.ink);
             st.canvas.text(
-                "仅请求 GitHub Releases，不上传用户数据。",
+                "更新来源：guobingke/FocusWindow（GitHub Releases）",
                 [36.0, 449.0, 360.0, 20.0],
                 F_SUB,
                 p.minor,
@@ -535,7 +535,7 @@ unsafe fn paint_settings(w: HWND, dc: HDC, st: &mut SettingsState<'_>) {
             );
             st.canvas.text("检查更新", [312.0, 416.0, 84.0, 28.0], F_SUB_C, p.ink);
             st.canvas.text(
-                "当前已是最新版本",
+                "guobingke/FocusWindow 暂无可用更新",
                 [36.0, 449.0, 360.0, 20.0],
                 F_SUB,
                 p.accent,

@@ -18,16 +18,23 @@ use windows_sys::Win32::{
 };
 
 pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
-#[allow(dead_code)]
+
+// 版本页、API 与降级下载必须指向同一个独立发行渠道。
+macro_rules! release_url {
+    ($origin:literal, $suffix:literal) => {
+        concat!($origin, "/guobingke/FocusWindow/releases", $suffix)
+    };
+}
+const RELEASE_PATH: &str = release_url!("", "");
 pub const DEFAULT_RELEASE_API: &str =
-    "https://api.github.com/repos/Oct1AtJoe/FocusWindow/releases/latest";
+    release_url!("https://api.github.com/repos", "/latest");
 pub const DEFAULT_RELEASE_PAGE: &str =
-    "https://github.com/Oct1AtJoe/FocusWindow/releases/latest";
+    release_url!("https://github.com", "/latest");
 const GITHUB_WEB_ORIGIN: &str = "https://github.com";
 const GITHUB_API_TAGS_BASE: &str =
-    "https://api.github.com/repos/Oct1AtJoe/FocusWindow/releases/tags";
+    release_url!("https://api.github.com/repos", "/tags");
 const GITHUB_EXPANDED_ASSETS_BASE: &str =
-    "https://github.com/Oct1AtJoe/FocusWindow/releases/expanded_assets";
+    release_url!("https://github.com", "/expanded_assets");
 pub const UPDATE_EVENT: u32 = WM_APP + 21;
 
 const ASSET_NAME: &str = "FocusWindow.exe";
@@ -800,7 +807,7 @@ fn parse_expanded_assets_html(
     tag: &str,
     download_origin: &str,
 ) -> Result<(String, Option<String>), UpdateError> {
-    let expected_suffix = format!("/releases/download/{tag}/{ASSET_NAME}");
+    let expected_url = format!("{download_origin}{RELEASE_PATH}/download/{tag}/{ASSET_NAME}");
     let mut search_from = 0usize;
     let mut matched: Option<(usize, usize, String)> = None;
 
@@ -820,8 +827,8 @@ fn parse_expanded_assets_html(
         };
         let href = html[inner_start..inner_start + end_rel].trim();
         let href_end = inner_start + end_rel + 1;
-        let href_path = href.split('#').next().unwrap_or(href).split('?').next().unwrap_or(href);
-        if href_path.ends_with(&expected_suffix) {
+        let href_path = href.split(['#', '?']).next().unwrap_or(href);
+        if resolve_url(download_origin, href_path) == expected_url {
             matched = Some((attr_pos, href_end, resolve_url(download_origin, href)));
             break;
         }
@@ -909,16 +916,20 @@ fn check_release_via_redirect(
         }
         let location = query_header_string(req.0, WINHTTP_QUERY_LOCATION)
             .ok_or_else(|| UpdateError::InvalidResponse("缺少版本重定向地址".into()))?;
-        let tag = parse_tag_from_location(&location)
-            .ok_or_else(|| UpdateError::InvalidResponse("无法从重定向地址解析最新版本号".into()))?;
-        let clean_loc = location
-            .split('#')
-            .next()
-            .unwrap_or(&location)
-            .split('?')
-            .next()
-            .unwrap_or(&location);
-        (tag, resolve_url(download_origin, clean_loc))
+        let path = location.split(['#', '?']).next().unwrap_or_default().trim_end_matches('/');
+        let url = resolve_url(download_origin, path);
+        let releases = format!("{download_origin}{RELEASE_PATH}");
+        // 尚无正式版时，GitHub 把 /latest 重定向到本仓库发布列表。
+        if url == releases {
+            return Ok(CheckOutcome::UpToDate {
+                latest_tag: String::new(),
+                etag: None,
+            });
+        }
+        let tag = parse_tag_from_location(&url)
+            .filter(|tag| url == format!("{releases}/tag/{tag}"))
+            .ok_or_else(|| UpdateError::InvalidResponse("最新版本地址不属于本仓库".into()))?;
+        (tag, url)
     };
 
     let remote = Version::parse(&tag)
@@ -971,16 +982,35 @@ pub fn check_release(
     etag: Option<&str>,
     current_version: &str,
 ) -> Result<CheckOutcome, UpdateError> {
-    if api_url == DEFAULT_RELEASE_PAGE {
-        return check_release_via_redirect(
+    let outcome = if api_url == DEFAULT_RELEASE_PAGE {
+        check_release_via_redirect(
             DEFAULT_RELEASE_PAGE,
             GITHUB_API_TAGS_BASE,
             GITHUB_EXPANDED_ASSETS_BASE,
             GITHUB_WEB_ORIGIN,
             current_version,
-        );
+        )?
+    } else {
+        check_release_api(api_url, etag, current_version)?
+    };
+    if api_url == DEFAULT_RELEASE_PAGE || api_url == DEFAULT_RELEASE_API {
+        validate_release_source(&outcome)?;
     }
-    check_release_api(api_url, etag, current_version)
+    Ok(outcome)
+}
+
+fn validate_release_source(outcome: &CheckOutcome) -> Result<(), UpdateError> {
+    if let CheckOutcome::UpdateAvailable { info, .. } = outcome {
+        let root = release_url!("https://github.com", "");
+        let page = format!("{root}/tag/{}", info.tag);
+        let asset = format!("{root}/download/{}/{ASSET_NAME}", info.tag);
+        if (info.html_url != page && info.html_url != DEFAULT_RELEASE_PAGE)
+            || info.download_url.split(['?', '#']).next() != Some(asset.as_str())
+        {
+            return Err(UpdateError::InvalidResponse("版本页或下载地址不属于本仓库".into()));
+        }
+    }
+    Ok(())
 }
 
 pub fn download_and_verify<F>(
@@ -1312,6 +1342,56 @@ mod tests {
     }
 
     #[test]
+    fn fork_update_endpoints_share_one_repository() {
+        let web = "https://github.com/guobingke/FocusWindow/releases";
+        let api = "https://api.github.com/repos/guobingke/FocusWindow/releases";
+        assert_eq!(DEFAULT_RELEASE_PAGE, format!("{web}/latest"));
+        assert_eq!(DEFAULT_RELEASE_API, format!("{api}/latest"));
+        assert_eq!(GITHUB_API_TAGS_BASE, format!("{api}/tags"));
+        assert_eq!(GITHUB_EXPANDED_ASSETS_BASE, format!("{web}/expanded_assets"));
+    }
+
+    #[test]
+    fn fork_rejects_another_repository_asset() {
+        let html = r#"<a href="/other/FocusWindow/releases/download/v2.0.0/FocusWindow.exe">win</a>"#;
+        assert_eq!(
+            parse_expanded_assets_html(html, "v2.0.0", GITHUB_WEB_ORIGIN),
+            Err(UpdateError::NoWindowsAsset)
+        );
+    }
+
+    #[test]
+    fn fork_release_metadata_cannot_switch_channels() {
+        let json = r#"{
+            "tag_name":"v2.0.0",
+            "html_url":"https://github.com/guobingke/FocusWindow/releases/tag/v2.0.0",
+            "assets":[{"name":"FocusWindow.exe","size":4096,
+                "browser_download_url":"https://github.com/guobingke/FocusWindow/releases/download/v2.0.0/FocusWindow.exe"}]
+        }"#;
+        let validate = |body: &str| {
+            let release = parse_release_json(body.as_bytes(), "1.2.4", None).unwrap();
+            assert!(matches!(release, CheckOutcome::UpdateAvailable { .. }));
+            validate_release_source(&release)
+        };
+        assert_eq!(validate(json), Ok(()));
+        for segment in ["tag", "download"] {
+            let path = format!("guobingke/FocusWindow/releases/{segment}");
+            let other = format!("other/FocusWindow/releases/{segment}");
+            assert!(validate(&json.replace(&path, &other)).is_err());
+        }
+    }
+
+    #[test]
+    #[ignore = "manual read-only GitHub release check"]
+    fn fork_live_release_check() {
+        let outcome = check_release(DEFAULT_RELEASE_PAGE, None, CURRENT_VERSION).unwrap();
+        assert!(matches!(
+            outcome,
+            CheckOutcome::UpToDate { .. } | CheckOutcome::UpdateAvailable { .. }
+        ));
+    }
+
+    #[test]
     fn semver_parsing_and_stable_comparison() {
         let v120 = Version::parse("1.2.0").unwrap();
         let v120_v = Version::parse("v1.2.0").unwrap();
@@ -1339,7 +1419,7 @@ mod tests {
         let body = format!(
             r#"{{
                 "tag_name": "v1.3.0",
-                "html_url": "https://github.com/Oct1AtJoe/FocusWindow/releases/tag/v1.3.0",
+                "html_url": "https://github.com/guobingke/FocusWindow/releases/tag/v1.3.0",
                 "body": "notes",
                 "assets": [
                     {{"name": "FocusWindow-macOS.dmg", "browser_download_url": "https://example.com/mac.dmg", "size": 100}},
@@ -1534,7 +1614,7 @@ mod tests {
                         let _ = stream.write_all(resp.as_bytes());
                     } else {
                         let json = format!(
-                            r#"{{"tag_name":"v1.3.0","html_url":"https://github.com/Oct1AtJoe/FocusWindow/releases/tag/v1.3.0","body":"ok","assets":[{{"name":"FocusWindow.exe","browser_download_url":"http://127.0.0.1:{port}/download/FocusWindow.exe","size":{payload_len},"digest":"sha256:{server_hash}"}}]}}"#
+                            r#"{{"tag_name":"v1.3.0","html_url":"https://github.com/guobingke/FocusWindow/releases/tag/v1.3.0","body":"ok","assets":[{{"name":"FocusWindow.exe","browser_download_url":"http://127.0.0.1:{port}/download/FocusWindow.exe","size":{payload_len},"digest":"sha256:{server_hash}"}}]}}"#
                         );
                         let resp = format!(
                             "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nETag: \"v130-etag\"\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
@@ -1646,15 +1726,15 @@ mod tests {
     #[test]
     fn redirect_location_and_expanded_assets_html_parsing() {
         assert_eq!(
-            parse_tag_from_location("https://github.com/Oct1AtJoe/FocusWindow/releases/tag/v1.2.0"),
+            parse_tag_from_location("https://github.com/guobingke/FocusWindow/releases/tag/v1.2.0"),
             Some("v1.2.0".into())
         );
         assert_eq!(
-            parse_tag_from_location("/Oct1AtJoe/FocusWindow/releases/tag/v1.3.0/?ref=latest#top"),
+            parse_tag_from_location("/guobingke/FocusWindow/releases/tag/v1.3.0/?ref=latest#top"),
             Some("v1.3.0".into())
         );
         assert_eq!(
-            parse_tag_from_location("https://github.com/Oct1AtJoe/FocusWindow/releases"),
+            parse_tag_from_location("https://github.com/guobingke/FocusWindow/releases"),
             None
         );
 
@@ -1665,11 +1745,11 @@ mod tests {
         let html = format!(
             r#"<ul>
                 <li class="Box-row">
-                    <a href="/Oct1AtJoe/FocusWindow/releases/download/v1.3.0/FocusWindow-macOS.zip">mac</a>
+                    <a href="/guobingke/FocusWindow/releases/download/v1.3.0/FocusWindow-macOS.zip">mac</a>
                     <clipboard-copy value="sha256:{mac_hash}" aria-label="Copy to clipboard digest for FocusWindow-macOS.zip"></clipboard-copy>
                 </li>
                 <li class="Box-row">
-                    <a href="https://github.com/Oct1AtJoe/FocusWindow/releases/download/v1.3.0/FocusWindow.exe">win</a>
+                    <a href="https://github.com/guobingke/FocusWindow/releases/download/v1.3.0/FocusWindow.exe">win</a>
                     <clipboard-copy value="sha256:{win_hash}" aria-label="Copy to clipboard digest for FocusWindow.exe"></clipboard-copy>
                 </li>
             </ul>"#
@@ -1677,7 +1757,7 @@ mod tests {
         let (url, sha) = parse_expanded_assets_html(&html, "v1.3.0", "https://github.com").unwrap();
         assert_eq!(
             url,
-            "https://github.com/Oct1AtJoe/FocusWindow/releases/download/v1.3.0/FocusWindow.exe"
+            "https://github.com/guobingke/FocusWindow/releases/download/v1.3.0/FocusWindow.exe"
         );
         assert_eq!(sha.as_deref(), Some(win_hash.as_str()));
 
@@ -1685,10 +1765,10 @@ mod tests {
         let html_no_win_hash = format!(
             r#"<ul>
                 <li class="Box-row">
-                    <a href="/Oct1AtJoe/FocusWindow/releases/download/v1.3.0/FocusWindow.exe">win</a>
+                    <a href="/guobingke/FocusWindow/releases/download/v1.3.0/FocusWindow.exe">win</a>
                 </li>
                 <li class="Box-row">
-                    <a href="/Oct1AtJoe/FocusWindow/releases/download/v1.3.0/FocusWindow-macOS.zip">mac</a>
+                    <a href="/guobingke/FocusWindow/releases/download/v1.3.0/FocusWindow-macOS.zip">mac</a>
                     <clipboard-copy value="sha256:{mac_hash}"></clipboard-copy>
                 </li>
             </ul>"#
@@ -1697,12 +1777,12 @@ mod tests {
             parse_expanded_assets_html(&html_no_win_hash, "v1.3.0", "https://github.com").unwrap();
         assert_eq!(
             url,
-            "https://github.com/Oct1AtJoe/FocusWindow/releases/download/v1.3.0/FocusWindow.exe"
+            "https://github.com/guobingke/FocusWindow/releases/download/v1.3.0/FocusWindow.exe"
         );
         assert_eq!(sha, None);
 
         // 仅含 .sha256 后缀文件时不得误判为 FocusWindow.exe
-        let html_only_sig = r#"<ul><li><a href="/Oct1AtJoe/FocusWindow/releases/download/v1.3.0/FocusWindow.exe.sha256">sig</a></li></ul>"#;
+        let html_only_sig = r#"<ul><li><a href="/guobingke/FocusWindow/releases/download/v1.3.0/FocusWindow.exe.sha256">sig</a></li></ul>"#;
         assert_eq!(
             parse_expanded_assets_html(html_only_sig, "v1.3.0", "https://github.com"),
             Err(UpdateError::NoWindowsAsset)
@@ -1732,13 +1812,13 @@ mod tests {
         let server_mac_hash = mac_hash.clone();
         let server_ua = expected_ua.clone();
 
-        // 预期请求总数：
+        // 0) 尚未发布正式版，latest 重定向到 releases 列表 -> 1 次
         // 1) latest-up-to-date (302 v1.2.0) -> 1 次
         // 2) latest-prerelease (302 v1.3.0-rc.1) -> 1 次
         // 3) latest-v130 (302 v1.3.0) + api 403 + expanded_assets v1.3.0 + download -> 4 次
         // 4) latest-v140 (302 v1.4.0) + api 403 + expanded_assets v1.4.0 (无 sha256) + download -> 4 次
         let server = std::thread::spawn(move || {
-            for _ in 0..10 {
+            for _ in 0..11 {
                 let Ok((mut stream, _)) = listener.accept() else {
                     break;
                 };
@@ -1767,20 +1847,24 @@ mod tests {
                 assert_eq!(ua.as_deref(), Some(server_ua.as_str()));
 
                 let resp_bytes: Vec<u8> = match path.as_str() {
+                    "/guobingke/FocusWindow/releases/latest" => format!(
+                        "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:{port}/guobingke/FocusWindow/releases\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    )
+                    .into_bytes(),
                     "/latest-same" => format!(
-                        "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:{port}/Oct1AtJoe/FocusWindow/releases/tag/v1.2.0\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                        "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:{port}/guobingke/FocusWindow/releases/tag/v1.2.0\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
                     )
                     .into_bytes(),
                     "/latest-pre" => format!(
-                        "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:{port}/Oct1AtJoe/FocusWindow/releases/tag/v1.3.0-rc.1\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                        "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:{port}/guobingke/FocusWindow/releases/tag/v1.3.0-rc.1\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
                     )
                     .into_bytes(),
                     "/latest-v130" => format!(
-                        "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:{port}/Oct1AtJoe/FocusWindow/releases/tag/v1.3.0\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                        "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:{port}/guobingke/FocusWindow/releases/tag/v1.3.0\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
                     )
                     .into_bytes(),
                     "/latest-v140" => format!(
-                        "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:{port}/Oct1AtJoe/FocusWindow/releases/tag/v1.4.0\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                        "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:{port}/guobingke/FocusWindow/releases/tag/v1.4.0\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
                     )
                     .into_bytes(),
                     "/releases/tags/v1.3.0" | "/releases/tags/v1.4.0" => {
@@ -1794,11 +1878,11 @@ mod tests {
                         let html = format!(
                             r#"<ul>
                                 <li class="Box-row">
-                                    <a href="/Oct1AtJoe/FocusWindow/releases/download/v1.3.0/FocusWindow-macOS.zip">FocusWindow-macOS.zip</a>
+                                    <a href="/guobingke/FocusWindow/releases/download/v1.3.0/FocusWindow-macOS.zip">FocusWindow-macOS.zip</a>
                                     <clipboard-copy value="sha256:{server_mac_hash}" aria-label="Copy to clipboard digest for FocusWindow-macOS.zip"></clipboard-copy>
                                 </li>
                                 <li class="Box-row">
-                                    <a href="/Oct1AtJoe/FocusWindow/releases/download/v1.3.0/FocusWindow.exe">FocusWindow.exe</a>
+                                    <a href="/guobingke/FocusWindow/releases/download/v1.3.0/FocusWindow.exe">FocusWindow.exe</a>
                                     <clipboard-copy value="sha256:{server_win_hash}" aria-label="Copy to clipboard digest for FocusWindow.exe"></clipboard-copy>
                                 </li>
                             </ul>"#
@@ -1815,10 +1899,10 @@ mod tests {
                         let html = format!(
                             r#"<ul>
                                 <li class="Box-row">
-                                    <a href="/Oct1AtJoe/FocusWindow/releases/download/v1.4.0/FocusWindow.exe">FocusWindow.exe</a>
+                                    <a href="/guobingke/FocusWindow/releases/download/v1.4.0/FocusWindow.exe">FocusWindow.exe</a>
                                 </li>
                                 <li class="Box-row">
-                                    <a href="/Oct1AtJoe/FocusWindow/releases/download/v1.4.0/FocusWindow-macOS.zip">FocusWindow-macOS.zip</a>
+                                    <a href="/guobingke/FocusWindow/releases/download/v1.4.0/FocusWindow-macOS.zip">FocusWindow-macOS.zip</a>
                                     <clipboard-copy value="sha256:{server_mac_hash}"></clipboard-copy>
                                 </li>
                             </ul>"#
@@ -1830,8 +1914,8 @@ mod tests {
                         )
                         .into_bytes()
                     }
-                    "/Oct1AtJoe/FocusWindow/releases/download/v1.3.0/FocusWindow.exe"
-                    | "/Oct1AtJoe/FocusWindow/releases/download/v1.4.0/FocusWindow.exe" => {
+                    "/guobingke/FocusWindow/releases/download/v1.3.0/FocusWindow.exe"
+                    | "/guobingke/FocusWindow/releases/download/v1.4.0/FocusWindow.exe" => {
                         let mut out = format!(
                             "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
                             server_payload.len()
@@ -1850,6 +1934,15 @@ mod tests {
         let origin = format!("http://127.0.0.1:{port}");
         let api_base = format!("{origin}/releases/tags");
         let expanded_base = format!("{origin}/releases/expanded_assets");
+
+        let empty = check_release_via_redirect(
+            &format!("{origin}/guobingke/FocusWindow/releases/latest"),
+            &api_base,
+            &expanded_base,
+            &origin,
+            "1.2.0",
+        );
+        assert!(matches!(empty, Ok(CheckOutcome::UpToDate { .. })));
 
         // 1) 同版本 302 -> UpToDate 且未请求 API / expanded_assets
         let out = check_release_via_redirect(
@@ -1908,11 +2001,11 @@ mod tests {
         assert_eq!(info_v130.version, "1.3.0");
         assert_eq!(
             info_v130.html_url,
-            format!("{origin}/Oct1AtJoe/FocusWindow/releases/tag/v1.3.0")
+            format!("{origin}/guobingke/FocusWindow/releases/tag/v1.3.0")
         );
         assert_eq!(
             info_v130.download_url,
-            format!("{origin}/Oct1AtJoe/FocusWindow/releases/download/v1.3.0/FocusWindow.exe")
+            format!("{origin}/guobingke/FocusWindow/releases/download/v1.3.0/FocusWindow.exe")
         );
         assert_eq!(info_v130.asset_size, 0);
         assert_eq!(info_v130.sha256.as_deref(), Some(win_hash.as_str()));
@@ -1942,7 +2035,7 @@ mod tests {
         assert_eq!(info_v140.sha256, None);
         assert_eq!(
             info_v140.download_url,
-            format!("{origin}/Oct1AtJoe/FocusWindow/releases/download/v1.4.0/FocusWindow.exe")
+            format!("{origin}/guobingke/FocusWindow/releases/download/v1.4.0/FocusWindow.exe")
         );
 
         let staged_v140 = download_and_verify(&info_v140, &dir, &cancel, |_, _| {}).unwrap();
